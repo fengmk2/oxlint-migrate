@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { IsPackageInstalled } from '../src/types.js';
 
 // @link <https://github.com/eslint/eslint/blob/5fd211d00b6f0fc58cf587196a432325b7b88ec2/lib/config/config-loader.js#L40-L47>
 const FLAT_CONFIG_FILENAMES = [
@@ -21,6 +23,29 @@ export const getAutodetectedEslintConfigName = (
       return filePath;
     }
   }
+};
+
+/**
+ * Looks packages up from the ESLint config file, because that file imports the
+ * plugins. `import.meta.resolve` cannot do this: it starts from the module that
+ * calls it, and `npx` and `pnpm dlx` install this CLI outside the project.
+ */
+export const createPackageLookup = (
+  eslintConfigPath: string
+): IsPackageInstalled => {
+  const require = createRequire(eslintConfigPath);
+  return (packageName) => {
+    try {
+      require.resolve(packageName);
+      return true;
+    } catch (error) {
+      // The package is installed, but its `exports` have no entry for `require`.
+      return (
+        (error as NodeJS.ErrnoException).code ===
+        'ERR_PACKAGE_PATH_NOT_EXPORTED'
+      );
+    }
+  };
 };
 
 export const loadESLintConfig = async (filePath: string): Promise<any> => {

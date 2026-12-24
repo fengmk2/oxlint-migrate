@@ -1,6 +1,7 @@
 import { rulesPrefixesForPlugins } from './constants.js';
 import type {
   ESLint,
+  IsPackageInstalled,
   OxlintConfigOrOverride,
   OxlintConfigRuleSeverity,
 } from './types.js';
@@ -11,7 +12,7 @@ const ignorePlugins = new Set<string>([
   'local', // ToDo: handle local plugin rules
 ]);
 
-const tryResolvePackage = (packageName: string): boolean => {
+const tryResolvePackage: IsPackageInstalled = (packageName) => {
   try {
     import.meta.resolve(packageName);
     return true;
@@ -20,8 +21,9 @@ const tryResolvePackage = (packageName: string): boolean => {
   }
 };
 
-// Cache resolved plugin names to avoid repeated module resolution.
-const pluginNameCache = new Map<string, string>();
+// Cache resolved plugin names to avoid repeated module resolution. The result
+// depends on the lookup, so each lookup has its own cache.
+const pluginNameCaches = new WeakMap<IsPackageInstalled, Map<string, string>>();
 
 /**
  * Resolves the npm package name for an ESLint plugin given its scope name.
@@ -38,7 +40,16 @@ const pluginNameCache = new Map<string, string>();
  * use the one that is actually present, falling back to the standard
  * `eslint-plugin-{name}` convention when neither can be resolved.
  */
-const resolveEslintPluginName = (pluginName: string): string => {
+const resolveEslintPluginName = (
+  pluginName: string,
+  isPackageInstalled: IsPackageInstalled
+): string => {
+  let pluginNameCache = pluginNameCaches.get(isPackageInstalled);
+  if (pluginNameCache === undefined) {
+    pluginNameCache = new Map();
+    pluginNameCaches.set(isPackageInstalled, pluginNameCache);
+  }
+
   const cached = pluginNameCache.get(pluginName);
   if (cached !== undefined) {
     return cached;
@@ -60,14 +71,16 @@ const resolveEslintPluginName = (pluginName: string): string => {
     const standardName = `eslint-plugin-${pluginName}`;
     const scopedName = `@${pluginName}/eslint-plugin`;
 
-    if (tryResolvePackage(standardName)) {
-      result = standardName;
-    } else if (tryResolvePackage(scopedName)) {
-      result = scopedName;
-    } else {
+    const candidates = [standardName, scopedName];
+
+    result =
+      candidates.find((name) => isPackageInstalled(name)) ??
+      // A shared config can bring a plugin that the project cannot load itself.
+      // With pnpm, only packages inside `node_modules/.pnpm` can see it, and
+      // this package is one of them when the project has it installed.
+      candidates.find((name) => tryResolvePackage(name)) ??
       // Neither resolves; fall back to standard convention.
-      result = standardName;
-    }
+      standardName;
   }
 
   pluginNameCache.set(pluginName, result);
@@ -113,11 +126,14 @@ export const isIgnoredPluginRule = (ruleId: string): boolean => {
  * "eslint-plugin"), it is returned as-is.  Otherwise it is fed through
  * {@link resolveEslintPluginName} for the usual heuristic resolution.
  */
-const resolveFromMetaName = (metaName: string): string => {
+const resolveFromMetaName = (
+  metaName: string,
+  isPackageInstalled: IsPackageInstalled
+): string => {
   if (metaName.includes('eslint-plugin')) {
     return metaName;
   }
-  return resolveEslintPluginName(metaName);
+  return resolveEslintPluginName(metaName, isPackageInstalled);
 };
 
 /**
@@ -190,7 +206,8 @@ export const enableJsPluginRule = (
   targetConfig: OxlintConfigOrOverride,
   rule: string,
   ruleEntry: OxlintConfigRuleSeverity | undefined,
-  plugins?: Record<string, ESLint.Plugin> | null
+  plugins?: Record<string, ESLint.Plugin> | null,
+  isPackageInstalled: IsPackageInstalled = tryResolvePackage
 ): boolean => {
   const pluginName = extractPluginId(rule);
 
@@ -209,8 +226,8 @@ export const enableJsPluginRule = (
   // Prefer the plugin's own meta.name when available; fall back to heuristic.
   const metaName = plugins?.[pluginName]?.meta?.name;
   const eslintPluginName = metaName
-    ? resolveFromMetaName(metaName)
-    : resolveEslintPluginName(pluginName);
+    ? resolveFromMetaName(metaName, isPackageInstalled)
+    : resolveEslintPluginName(pluginName, isPackageInstalled);
 
   if (!targetConfig.jsPlugins.includes(eslintPluginName)) {
     targetConfig.jsPlugins.push(eslintPluginName);

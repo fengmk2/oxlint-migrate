@@ -89,6 +89,46 @@ describe('enableJsPluginRule', () => {
     expect(targetConfig.jsPlugins).toBeDefined();
   });
 
+  describe('isPackageInstalled', () => {
+    const jsPluginsFor = (
+      rule: string,
+      isPackageInstalled: (packageName: string) => boolean
+    ) => {
+      const targetConfig: OxlintConfigOrOverride = {};
+      enableJsPluginRule(
+        targetConfig,
+        rule,
+        'error',
+        undefined,
+        isPackageInstalled
+      );
+      return targetConfig.jsPlugins;
+    };
+
+    test('should use the package name that the lookup finds', () => {
+      expect(
+        jsPluginsFor('foo/some-rule', (name) => name === '@foo/eslint-plugin')
+      ).toStrictEqual(['@foo/eslint-plugin']);
+      // Another lookup must not get the cached name.
+      expect(
+        jsPluginsFor('foo/some-rule', (name) => name === 'eslint-plugin-foo')
+      ).toStrictEqual(['eslint-plugin-foo']);
+    });
+
+    test('should continue from its own location when the lookup finds nothing', () => {
+      // `@e18e/eslint-plugin` is a dev dependency of this repository.
+      expect(
+        jsPluginsFor('e18e/prefer-regex-literals', () => false)
+      ).toStrictEqual(['@e18e/eslint-plugin']);
+    });
+
+    test('should use the standard name when no package is installed', () => {
+      expect(jsPluginsFor('foo/some-rule', () => false)).toStrictEqual([
+        'eslint-plugin-foo',
+      ]);
+    });
+  });
+
   test('should rename rule when meta.name reveals a different prefix', () => {
     const targetConfig: OxlintConfigOrOverride = {};
     const plugins: Record<string, ESLint.Plugin> = {
