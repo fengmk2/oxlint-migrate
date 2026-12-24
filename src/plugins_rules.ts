@@ -321,7 +321,8 @@ export const transformRuleEntry = (
                 targetConfig,
                 resolvedRule,
                 normalizedConfig,
-                effectivePlugins
+                effectivePlugins,
+                options.isPackageInstalled
               );
             }
           }
@@ -339,7 +340,8 @@ export const transformRuleEntry = (
             targetConfig,
             rule,
             normalizedConfig,
-            effectivePlugins
+            effectivePlugins,
+            options.isPackageInstalled
           )
         ) {
           const category = unsupportedRuleExplanations[rule]

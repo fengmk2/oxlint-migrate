@@ -177,10 +177,21 @@ export type Reporter = {
   getSkippedRulesByCategory(): SkippedCategoryGroup;
 };
 
+export type IsPackageInstalled = (packageName: string) => boolean;
+
 export type Options = {
   reporter?: Reporter;
   merge?: boolean;
   withNursery?: boolean;
   typeAware?: boolean;
   jsPlugins?: boolean;
+  /**
+   * Tells whether the project can load an npm package. Used to choose between
+   * the possible package names of an ESLint plugin.
+   *
+   * When it finds no package, the lookup continues from the location of
+   * `@oxlint/migrate`. That location does not see the packages of the project
+   * when `npx` or `pnpm dlx` runs the CLI.
+   */
+  isPackageInstalled?: IsPackageInstalled;
 };

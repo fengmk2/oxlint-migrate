@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -154,6 +160,108 @@ describe('oxlint-migrate CLI defaults', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('jsPlugins package names', () => {
+  // `npx` and `pnpm dlx` run the CLI from a directory that cannot see the
+  // packages of the project. These plugins exist only in the project.
+  const migrateWithPlugin = (options: {
+    packageName: string;
+    packageJson?: Record<string, unknown>;
+    configDir?: string;
+  }) => {
+    const { packageName, packageJson, configDir = '.' } = options;
+    const tempDir = mkdtempSync(
+      path.join(projectRoot, '.tmp-oxlint-migrate-cli-')
+    );
+
+    try {
+      const pluginDir = path.join(
+        tempDir,
+        configDir,
+        'node_modules',
+        packageName
+      );
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(
+        path.join(pluginDir, 'package.json'),
+        JSON.stringify({
+          name: packageName,
+          type: 'module',
+          main: 'index.js',
+          ...packageJson,
+        }),
+        'utf8'
+      );
+      writeFileSync(
+        path.join(pluginDir, 'index.js'),
+        `export default { meta: { name: 'migrate-fixture' }, rules: {} };\n`,
+        'utf8'
+      );
+      writeFileSync(
+        path.join(tempDir, configDir, 'eslint.config.mjs'),
+        `import plugin from '${packageName}';
+
+export default [
+  {
+    plugins: { 'migrate-fixture': plugin },
+    rules: { 'migrate-fixture/some-rule': 'error' },
+  },
+];
+`,
+        'utf8'
+      );
+
+      runMigrateWithStderr(
+        [
+          path.join(configDir, 'eslint.config.mjs'),
+          '--output-file',
+          'out.json',
+        ],
+        { cwd: tempDir }
+      );
+
+      const output = JSON.parse(
+        readFileSync(path.join(tempDir, 'out.json'), 'utf8')
+      );
+      expect(output.rules).toStrictEqual({
+        'migrate-fixture/some-rule': 'error',
+      });
+      return output.jsPlugins;
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  };
+
+  it('finds a scoped plugin that only the project has installed', () => {
+    expect(
+      migrateWithPlugin({ packageName: '@migrate-fixture/eslint-plugin' })
+    ).toStrictEqual(['@migrate-fixture/eslint-plugin']);
+  });
+
+  it('finds an unscoped plugin that only the project has installed', () => {
+    expect(
+      migrateWithPlugin({ packageName: 'eslint-plugin-migrate-fixture' })
+    ).toStrictEqual(['eslint-plugin-migrate-fixture']);
+  });
+
+  it('finds a scoped plugin that exports only an ES module', () => {
+    expect(
+      migrateWithPlugin({
+        packageName: '@migrate-fixture/eslint-plugin',
+        packageJson: { exports: { '.': { import: './index.js' } } },
+      })
+    ).toStrictEqual(['@migrate-fixture/eslint-plugin']);
+  });
+
+  it('starts from the directory of the ESLint config', () => {
+    expect(
+      migrateWithPlugin({
+        packageName: '@migrate-fixture/eslint-plugin',
+        configDir: 'packages/app',
+      })
+    ).toStrictEqual(['@migrate-fixture/eslint-plugin']);
   });
 });
 
